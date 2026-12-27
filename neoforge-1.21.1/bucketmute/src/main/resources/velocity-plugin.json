@@ -1,0 +1,8 @@
+{
+  "id": "bucketmute",
+  "name": "BucketMute",
+  "version": "1.1.0-svo.1",
+  "main": "dev.baechka.BucketMute.BucketMute",
+  "authors": ["Baechka", "SvoCraft"],
+  "dependencies": [{"id":"voicechat","optional":false},{"id":"luckperms","optional":false}]
+}

@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "ru.lavafrai.svocraft.voice.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ChannelGainMixin", "TeamVolumeDefaultMixin", "MuteIconMixin"],
+  "server": ["ProximityMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

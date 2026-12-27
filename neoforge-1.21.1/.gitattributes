@@ -1,0 +1,7 @@
+# Preserve resource bytes used by deterministic JAR builds.
+* text=auto eol=lf
+**/resources/** -text
+LICENSE* -text
+distribution/** -text
+*.png binary
+*.ogg binary

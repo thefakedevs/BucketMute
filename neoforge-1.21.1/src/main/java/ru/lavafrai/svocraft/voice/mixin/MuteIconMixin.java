@@ -1,0 +1,57 @@
+package ru.lavafrai.svocraft.voice.mixin;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import de.maxhenkel.voicechat.voice.client.RenderEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import ru.lavafrai.svocraft.voice.VoiceIcons;
+
+/** Reuse the SVC renderers after their HUD, visibility and onboarding checks. */
+@Mixin(value = RenderEvents.class, remap = false)
+abstract class MuteIconMixin {
+    @Unique private static final ResourceLocation svovoice$muteIcon =
+            ResourceLocation.fromNamespaceAndPath("svovoice", "icons/bucket_mute");
+
+    @Shadow
+    private void renderIcon(GuiGraphics graphics, ResourceLocation location) {
+        throw new AssertionError();
+    }
+
+    @Shadow
+    private void renderPlayerIcon(Player player, Component label, ResourceLocation location,
+                                  PoseStack pose, MultiBufferSource buffers, int light, float tick) {
+        throw new AssertionError();
+    }
+
+    @Inject(method = "onRenderHUD", cancellable = true, at = @At(value = "INVOKE",
+            target = "Lde/maxhenkel/voicechat/voice/client/ClientPlayerStateManager;isDisabled()Z"))
+    private void svovoice$renderOwnMute(GuiGraphics graphics, float tick, CallbackInfo ci) {
+        var me = Minecraft.getInstance().player;
+        if (me != null && VoiceIcons.muted(me.getUUID())) {
+            renderIcon(graphics, svovoice$muteIcon);
+            ci.cancel();
+        }
+    }
+
+    @Inject(method = "onRenderName", cancellable = true, at = @At(value = "INVOKE",
+            target = "Lde/maxhenkel/voicechat/voice/client/ClientManager;getPlayerStateManager()" +
+                    "Lde/maxhenkel/voicechat/voice/client/ClientPlayerStateManager;"))
+    private void svovoice$renderMute(Entity entity, Component label, PoseStack pose,
+                                     MultiBufferSource buffers, int light, float tick, CallbackInfo ci) {
+        if (entity instanceof Player player && VoiceIcons.muted(player.getUUID())) {
+            renderPlayerIcon(player, label, svovoice$muteIcon, pose, buffers, light, tick);
+            ci.cancel();
+        }
+    }
+}

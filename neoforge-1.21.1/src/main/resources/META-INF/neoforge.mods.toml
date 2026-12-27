@@ -1,0 +1,42 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="svovoice"
+version="1.2.0"
+displayName="SvoCraft Voice"
+authors="TheFakeDevs"
+description="Proximity and team channels for SvoCraft matches."
+
+[[mixins]]
+config="svovoice.mixins.json"
+
+[[dependencies.svovoice]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.svovoice]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,21.2)"
+ordering="NONE"
+side="BOTH"
+
+# Mixins depend on this SVC build. Retest before widening.
+[[dependencies.svovoice]]
+modId="voicechat"
+type="required"
+versionRange="[1.21.1-2.6.28]"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.svovoice]]
+modId="svocraft"
+type="required"
+versionRange="[1.2.0-test.1,)"
+ordering="AFTER"
+side="SERVER"
