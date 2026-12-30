@@ -1,6 +1,7 @@
 param(
     [string] $Libraries = (Join-Path $env:APPDATA 'PrismLauncher\libraries'),
     [string] $VoiceChatJar = (Join-Path $env:APPDATA 'PrismLauncher\instances\1.21.1\minecraft\mods\voicechat-neoforge-1.21.1-2.6.28.jar'),
+    [string] $GameSuite = (Join-Path $PSScriptRoot '..\game-suite'),
     [switch] $Test,
     [switch] $Probe
 )
@@ -20,14 +21,20 @@ $paths = @(
     'io\netty\netty-common\4.1.97.Final\netty-common-4.1.97.Final.jar'
     'io\netty\netty-buffer\4.1.97.Final\netty-buffer-4.1.97.Final.jar'
     'org\joml\joml\1.10.5\joml-1.10.5.jar'
+    'org\lwjgl\lwjgl-glfw\3.3.3\lwjgl-glfw-3.3.3.jar'
+    'org\lwjgl\lwjgl\3.3.3\lwjgl-3.3.3.jar'
 )
 $classpath = foreach ($path in $paths) {
     (Get-Item -LiteralPath (Join-Path $Libraries $path)).FullName
 }
 $classpath += (Get-Item -LiteralPath $VoiceChatJar).FullName
 
-$suite = Join-Path $PSScriptRoot '..\game-suite'
-$artifacts = python "$suite\mod_artifacts.py" | ConvertFrom-Json
+$artifactScript = Join-Path $GameSuite 'mod_artifacts.py'
+if (!(Test-Path -LiteralPath $artifactScript)) {
+    throw 'Pass -GameSuite with the path to the built svo-game neoforge-1.21.1 directory.'
+}
+$artifacts = python $artifactScript | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the SvoCraft build artifacts.' }
 $classpath += (Get-Item -LiteralPath $artifacts.svocraft).FullName
 $classpath += (Get-Item -LiteralPath $artifacts.svoruntime).FullName
 

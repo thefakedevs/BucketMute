@@ -4,6 +4,8 @@ import com.mojang.authlib.GameProfile;
 import de.maxhenkel.voicechat.Voicechat;
 import de.maxhenkel.voicechat.voice.common.*;
 import de.maxhenkel.voicechat.voice.server.Server;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -16,13 +18,14 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import ru.lavafrai.svocraft.voice.Channel;
 import ru.lavafrai.svocraft.voice.MatchVoice;
+import ru.lavafrai.svocraft.voice.RadioFrame;
 import ru.lavafrai.svocraft.voice.VoiceRoster;
 import ru.lavafrai.svogame.gameMod.shared.api.SvoTeamResolver;
 import team.creative.playerrevive.server.PlayerReviveServer;
 
 import java.util.*;
 
-/** Dedicated local test only. No clients or audio devices. Only zero-length stop packets are created. */
+/** Dedicated local test only. No clients or audio devices. Broadcasts are intercepted before delivery. */
 @Mod("svovoiceprobe")
 public final class Probe {
     private static ServerPlayer source;
@@ -42,7 +45,7 @@ public final class Probe {
             check("127.0.0.1".equals(server.getLocalIp()) && server.getPlayerCount() == 0, "Test-only local server");
             var level = server.overworld();
             voice(level);
-            revive(level);
+            if (!Boolean.getBoolean("svovoice.probe.voiceOnly")) revive(level);
             System.out.println("SVO PROBE PASS complete");
         } catch (Throwable t) {
             System.out.println("SVO PROBE FAIL " + t);
@@ -58,7 +61,8 @@ public final class Probe {
         if (source == null || player != source) return false;
         check(packet.getData().length == 0 && packet.getSequenceNumber() == 97
                 && player.getUUID().equals(packet.getSender()) && packet.getChannelId().equals(packet.getSender()), "channel/sequence");
-        check(packet instanceof GroupSoundPacket && Channel.TEAM.id.equals(packet.getCategory())
+        check(packet instanceof GroupSoundPacket && (Channel.TEAM.id.equals(packet.getCategory())
+                        || Channel.SQUAD.id.equals(packet.getCategory()) || Channel.HOST.id.equals(packet.getCategory()))
                 || packet instanceof PlayerSoundPacket && Channel.NEAR.id.equals(packet.getCategory()), "packet type/category");
         for (var receiver : local) {
             check(routes.put(receiver.getScoreboardName(), packet.getCategory()) == null, "duplicate receiver");
@@ -74,6 +78,27 @@ public final class Probe {
         if (team == null) team = board.addPlayerTeam(side);
         board.addPlayerToTeam(p.getScoreboardName(), team);
         return p;
+    }
+
+    private static MicPacket roundTrip(byte[] bytes, RadioFrame frame) {
+        var packet = new MicPacket(bytes, false, 97);
+        if (frame != null) frame.attach(packet);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            packet.toBytes(buf);
+            buf.markReaderIndex();
+            check(Arrays.equals(buf.readByteArray(1275), frame != null ? new byte[0] : bytes), "legacy packet");
+            check(buf.readLong() == 97 && !buf.readBoolean(), "sequence or whisper");
+            if (frame == null) check(!buf.isReadable(), "unexpected local trailer");
+            buf.resetReaderIndex();
+            var decoded = new MicPacket().fromBytes(buf);
+            check(!buf.isReadable() && decoded.getSequenceNumber() == 97 && !decoded.isWhispering()
+                    && Arrays.equals(bytes, decoded.getData()) && Objects.equals(frame, RadioFrame.read(decoded)),
+                    "SVC round trip");
+            return decoded;
+        } finally {
+            buf.release();
+        }
     }
 
     private static void voice(ServerLevel level) throws Exception {
@@ -92,27 +117,85 @@ public final class Probe {
             var members = new HashMap<ServerPlayer,VoiceRoster.Member>();
             for (var p : group) {
                 level.addNewPlayer(p);
+                String squad = switch (p.getScoreboardName()) {
+                    case "QaFar", "QaSelf", "QaEnemy" -> "one";
+                    case "QaNear" -> "two";
+                    default -> null;
+                };
                 members.put(p, new VoiceRoster.Member(p.getUUID(), SvoTeamResolver.resolve(p).getTeamId(),
-                        level.dimension(), p.getX(), p.getY(), p.getZ()));
+                        squad, level.dimension(), p.getX(), p.getY(), p.getZ(), 723L));
             }
             field.set(null, new VoiceRoster<>(members));
             source = group.getFirst();
             var state = new PlayerState(source.getUUID(), source.getScoreboardName(), false, false);
-            var transmit = Server.class.getDeclaredMethod("processProximityPacket", PlayerState.class, ServerPlayer.class, MicPacket.class);
+            var transmit = Server.class.getDeclaredMethod("processMicPacket", ServerPlayer.class, PlayerState.class, MicPacket.class);
             transmit.setAccessible(true);
             routes.clear();
-            transmit.invoke(svc, state, source, new MicPacket(new byte[0], false, 97));
-            check(routes.equals(Map.of("QaNear","svo_near","QaEnemy","svo_near","QaOutside","svo_near",
-                    "QaFar","svo_team","QaEdge","svo_team")), "normal " + routes);
-            System.out.println("SVO PROBE PASS proximity and team " + routes);
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], null));
+            check(routes.equals(Map.of("QaNear","svo_near","QaEnemy","svo_near","QaOutside","svo_near")), "normal " + routes);
+            System.out.println("SVO PROBE PASS proximity " + routes);
             routes.clear();
-            transmit.invoke(svc, state, source, new MicPacket(new byte[0], true, 97));
+            transmit.invoke(svc, source, state, new MicPacket(new byte[0], true, 97));
             check(routes.equals(Map.of("QaNear","svo_near","QaEnemy","svo_near")), "whisper " + routes);
             System.out.println("SVO PROBE PASS whisper " + routes);
+            for (var channel : List.of(Channel.TEAM, Channel.SQUAD)) {
+                var frame = new RadioFrame(channel, 723L);
+                roundTrip(new byte[1275], frame);
+                routes.clear();
+                transmit.invoke(svc, source, state, roundTrip(new byte[0], frame));
+                var expected = channel == Channel.TEAM
+                        ? Map.of("QaNear","svo_team","QaFar","svo_team","QaEdge","svo_team")
+                        : Map.of("QaFar","svo_squad");
+                check(routes.equals(expected), channel + " " + routes);
+                System.out.println("SVO PROBE PASS " + channel + " " + routes);
+                routes.clear();
+                transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(channel, 724L)));
+                check(routes.isEmpty(), "stale session " + routes);
+            }
+            System.out.println("SVO PROBE PASS SVC wire, stop, stale session");
+            verifyHost(svc, state, transmit);
+            // Move our only squadmate to the enemy side. Local and team receivers still exist.
+            var far = group.get(3);
+            var old = members.get(far);
+            members.put(far, new VoiceRoster.Member(old.id(), "red", old.squad(), old.world(),
+                    old.x(), old.y(), old.z(), 725L));
+            field.set(null, new VoiceRoster<>(members));
+            routes.clear();
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(Channel.SQUAD, 723L)));
+            check(routes.isEmpty(), "empty squad leaked " + routes);
+            source = group.get(2);
+            state = new PlayerState(source.getUUID(), source.getScoreboardName(), false, false);
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(Channel.SQUAD, 723L)));
+            check(routes.equals(Map.of("QaFar", "svo_squad")), "split after transfer " + routes);
+            System.out.println("SVO PROBE PASS split squad, solo silence and transfer " + routes);
         } finally {
             source = null;
             field.set(null, original);
             for (var p : group) level.removePlayerImmediately(p, Entity.RemovalReason.DISCARDED);
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void verifyHost(Server svc, PlayerState state, java.lang.reflect.Method transmit) throws Exception {
+        var field = Class.forName("ru.lavafrai.svocraft.voice.ProxyMutes").getDeclaredField("latest");
+        field.setAccessible(true);
+        var status = (Map<UUID,Object>) field.get(null);
+        var type = Class.forName("ru.lavafrai.svocraft.voice.ProxyMutes$Status").asSubclass(Enum.class);
+        status.put(source.getUUID(), Enum.valueOf(type, "BROADCAST"));
+        try {
+            routes.clear();
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], null));
+            check(routes.containsKey("QaNear") && routes.values().stream().allMatch(Channel.HOST.id::equals), "host " + routes);
+            System.out.println("SVO PROBE PASS announcements " + routes);
+            routes.clear();
+            transmit.invoke(svc, source, state, new MicPacket(new byte[0], true, 97));
+            check(routes.equals(Map.of("QaNear","svo_near","QaEnemy","svo_near")), "host whisper " + routes);
+            routes.clear();
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(Channel.SQUAD, 723L)));
+            check(routes.equals(Map.of("QaFar","svo_squad")), "host radio " + routes);
+            System.out.println("SVO PROBE PASS private radio and whisper during announcements");
+        } finally {
+            status.remove(source.getUUID());
         }
     }
 

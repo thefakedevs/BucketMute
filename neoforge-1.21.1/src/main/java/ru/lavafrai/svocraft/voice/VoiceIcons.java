@@ -12,11 +12,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /** Roster and visible sanctions change atomically, independently of scoreboard teams used for TAB. */
-public record VoiceIcons(boolean restricted, Set<UUID> allies, Set<UUID> muted) implements CustomPacketPayload {
+public record VoiceIcons(boolean restricted, Set<UUID> allies, Set<UUID> muted,
+                         long session, boolean squad) implements CustomPacketPayload {
     static final Type<VoiceIcons> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(SvoVoice.ID, "icons"));
     private record ClientView(VoiceIcons icons, boolean ownMute) {}
 
-    private static final ClientView PENDING = new ClientView(new VoiceIcons(true, Set.of(), Set.of()), false);
+    private static final ClientView PENDING = new ClientView(new VoiceIcons(true, Set.of(), Set.of(), 0, false), false);
     private static volatile ClientView current = PENDING;
 
     public VoiceIcons {
@@ -31,9 +32,11 @@ public record VoiceIcons(boolean restricted, Set<UUID> allies, Set<UUID> muted) 
             buf.writeBoolean(icons.restricted);
             buf.writeCollection(icons.allies, (b, id) -> b.writeUUID(id));
             buf.writeCollection(icons.muted, (b, id) -> b.writeUUID(id));
+            buf.writeLong(icons.session);
+            buf.writeBoolean(icons.squad);
         }, buf -> new VoiceIcons(buf.readBoolean(), Set.copyOf(buf.readList(b -> b.readUUID())),
-                Set.copyOf(buf.readList(b -> b.readUUID()))));
-        event.registrar("2").optional().playToClient(TYPE, codec, (icons, ctx) ->
+                Set.copyOf(buf.readList(b -> b.readUUID())), buf.readLong(), buf.readBoolean()));
+        event.registrar("3").optional().playToClient(TYPE, codec, (icons, ctx) ->
                 current = new ClientView(icons, icons.muted.contains(ctx.player().getUUID())));
     }
 
@@ -43,7 +46,8 @@ public record VoiceIcons(boolean restricted, Set<UUID> allies, Set<UUID> muted) 
         for (var player : roster.members().keySet()) {
             Set<UUID> allies = match ? roster.allies(player) : Set.of();
             var visible = VoiceRoster.visibleMutes(player.getUUID(), allies, muted, match);
-            send(player, new VoiceIcons(match, allies, visible));
+            var member = roster.members().get(player);
+            send(player, new VoiceIcons(match, allies, visible, member.session(), member.squad() != null));
         }
     }
 
@@ -53,14 +57,20 @@ public record VoiceIcons(boolean restricted, Set<UUID> allies, Set<UUID> muted) 
         }
     }
 
-    static void clear() { current = PENDING; }
+    static void clear() {
+        current = PENDING;
+        Ducking.CLIENT.reset();
+    }
 
     // Called on the SVC microphone thread. Never access Minecraft.player or mutable world state here.
-    static boolean ownMute() { return current.ownMute; }
+    public static boolean ownMute() { return current.ownMute; }
+
+    public static VoiceIcons view() { return current.icons; }
+    public static boolean ready() { return current != PENDING; }
 
     public static boolean muted(UUID id) { return current.icons.muted.contains(id); }
 
-    static boolean visible(UUID id) {
+    public static boolean visible(UUID id) {
         var state = current.icons;
         return !state.restricted || state.allies.contains(id);
     }

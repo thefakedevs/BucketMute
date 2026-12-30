@@ -1,0 +1,9 @@
+{
+  "key.svovoice.radio": "Говорить по рации",
+  "key.svovoice.channel": "Сменить канал / удерживать для выбора",
+  "svovoice.channel.svo_near": "Рядом",
+  "svovoice.channel.svo_team": "Команда",
+  "svovoice.channel.svo_squad": "Сквад",
+  "svovoice.channel.svo_host": "Объявления",
+  "svovoice.muted": "Микрофон выключен · %s"
+}
