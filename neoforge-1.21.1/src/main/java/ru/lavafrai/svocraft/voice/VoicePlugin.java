@@ -14,6 +14,10 @@ import ru.lavafrai.svogame.gameMod.bootstrap.SvoGameMod;
 
 @ForgeVoicechatPlugin
 public final class VoicePlugin implements VoicechatPlugin {
+    public static boolean announcing(java.util.UUID sender, boolean whisper) {
+        return !whisper && ProxyMutes.broadcasting(sender);
+    }
+
     @Override public String getPluginId() { return SvoVoice.ID; }
 
     @Override public void registerEvents(EventRegistration events) {
@@ -33,17 +37,19 @@ public final class VoicePlugin implements VoicechatPlugin {
         });
         events.registerEvent(VoiceDistanceEvent.class, event -> {
             var sender = event.getSenderConnection();
-            if (sender != null && ProxyMutes.broadcasting(sender.getPlayer().getUuid())
-                    && !event.getPacket().isWhispering()) event.setDistance(1_000_000F);
+            if (sender != null && announcing(sender.getPlayer().getUuid(), event.getPacket().isWhispering()))
+                event.setDistance(1_000_000F);
         });
         events.registerEvent(VoicechatServerStartedEvent.class, event -> {
-            if (!SvoGameMod.isRuntimeEnabled()) return;
             var api = event.getVoicechat();
             for (Channel channel : Channel.values()) {
+                if (channel != Channel.HOST && !SvoGameMod.isRuntimeEnabled()) continue;
                 api.registerVolumeCategory(api.volumeCategoryBuilder()
                         .setId(channel.id).setName(channel.title).setDescription(channel.description).build());
             }
-            System.getLogger(SvoVoice.ID).log(System.Logger.Level.INFO, "SvoVoice registered proximity and team volumes");
+            System.getLogger(SvoVoice.ID).log(System.Logger.Level.INFO,
+                    SvoGameMod.isRuntimeEnabled() ? "SvoVoice registered proximity and team volumes, squad radio and announcements"
+                            : "SvoVoice registered announcements, local voice only");
         });
     }
 }

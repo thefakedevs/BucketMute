@@ -2,7 +2,6 @@ package ru.lavafrai.svocraft.voice.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import de.maxhenkel.voicechat.voice.client.RenderEvents;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.network.chat.Component;
@@ -16,17 +15,13 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import ru.lavafrai.svocraft.voice.VoiceIcons;
+import ru.lavafrai.svocraft.voice.client.VoiceHud;
 
 /** Reuse the SVC renderers after their HUD, visibility and onboarding checks. */
 @Mixin(value = RenderEvents.class, remap = false)
 abstract class MuteIconMixin {
     @Unique private static final ResourceLocation svovoice$muteIcon =
             ResourceLocation.fromNamespaceAndPath("svovoice", "icons/bucket_mute");
-
-    @Shadow
-    private void renderIcon(GuiGraphics graphics, ResourceLocation location) {
-        throw new AssertionError();
-    }
 
     @Shadow
     private void renderPlayerIcon(Player player, Component label, ResourceLocation location,
@@ -36,12 +31,15 @@ abstract class MuteIconMixin {
 
     @Inject(method = "onRenderHUD", cancellable = true, at = @At(value = "INVOKE",
             target = "Lde/maxhenkel/voicechat/voice/client/ClientPlayerStateManager;isDisabled()Z"))
-    private void svovoice$renderOwnMute(GuiGraphics graphics, float tick, CallbackInfo ci) {
-        var me = Minecraft.getInstance().player;
-        if (me != null && VoiceIcons.muted(me.getUUID())) {
-            renderIcon(graphics, svovoice$muteIcon);
-            ci.cancel();
-        }
+    private void svovoice$renderVoice(GuiGraphics graphics, float tick, CallbackInfo ci) {
+        if (VoiceIcons.ready() && VoiceHud.render(graphics)) ci.cancel();
+    }
+
+    @Inject(method = "renderIcon", at = @At("HEAD"), cancellable = true)
+    private void svovoice$renderStatus(GuiGraphics graphics, ResourceLocation icon, CallbackInfo ci) {
+        if (!VoiceIcons.ready()) return;
+        VoiceHud.renderStatus(graphics, icon);
+        ci.cancel();
     }
 
     @Inject(method = "onRenderName", cancellable = true, at = @At(value = "INVOKE",

@@ -1,0 +1,9 @@
+{
+  "key.svovoice.radio": "Radio push-to-talk",
+  "key.svovoice.channel": "Switch radio channel / hold to select",
+  "svovoice.channel.svo_near": "Nearby",
+  "svovoice.channel.svo_team": "Team",
+  "svovoice.channel.svo_squad": "Squad",
+  "svovoice.channel.svo_host": "Announcements",
+  "svovoice.muted": "Microphone muted · %s"
+}

@@ -16,7 +16,7 @@ abstract class TeamVolumeDefaultMixin {
     @Inject(method = "getVolume(Ljava/lang/Object;)D", at = @At("HEAD"), cancellable = true)
     private void svovoice$defaultTeamGain(Object key, CallbackInfoReturnable<Double> result) {
         // Category keys are strings. Individual player volumes use UUID keys.
-        if (Channel.TEAM.id.equals(key)) {
+        if (Channel.TEAM.id.equals(key) || Channel.SQUAD.id.equals(key)) {
             result.setReturnValue(getVolume(key, 0.4));
         }
     }
