@@ -12,5 +12,6 @@ public final class SvoVoice {
     public SvoVoice(IEventBus modBus) {
         modBus.addListener(RegisterPayloadHandlersEvent.class, VoiceIcons::register);
         modBus.addListener(RegisterPayloadHandlersEvent.class, ProxyMutes::register);
+        modBus.addListener(RegisterPayloadHandlersEvent.class, MonitorPackets::register);
     }
 }

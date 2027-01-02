@@ -2,12 +2,14 @@ package ru.lavafrai.svocraft.voiceprobe;
 
 import com.mojang.authlib.GameProfile;
 import de.maxhenkel.voicechat.Voicechat;
+import de.maxhenkel.voicechat.plugins.PluginManager;
 import de.maxhenkel.voicechat.voice.common.*;
 import de.maxhenkel.voicechat.voice.server.Server;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.fml.common.Mod;
@@ -18,6 +20,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import ru.lavafrai.svocraft.voice.Channel;
 import ru.lavafrai.svocraft.voice.MatchVoice;
+import ru.lavafrai.svocraft.voice.MonitorRouting;
 import ru.lavafrai.svocraft.voice.RadioFrame;
 import ru.lavafrai.svocraft.voice.VoiceRoster;
 import ru.lavafrai.svogame.gameMod.shared.api.SvoTeamResolver;
@@ -60,9 +63,11 @@ public final class Probe {
     public static boolean capture(Collection<ServerPlayer> local, SoundPacket<?> packet, ServerPlayer player) {
         if (source == null || player != source) return false;
         check(packet.getData().length == 0 && packet.getSequenceNumber() == 97
-                && player.getUUID().equals(packet.getSender()) && packet.getChannelId().equals(packet.getSender()), "channel/sequence");
+                && player.getUUID().equals(packet.getSender()), "sender/sequence");
+        boolean monitor = MonitorRouting.marked(packet.getCategory());
+        check(monitor != packet.getChannelId().equals(packet.getSender()), "native/monitor stream identity");
         check(packet instanceof GroupSoundPacket && (Channel.TEAM.id.equals(packet.getCategory())
-                        || Channel.SQUAD.id.equals(packet.getCategory()) || Channel.HOST.id.equals(packet.getCategory()))
+                        || Channel.SQUAD.id.equals(packet.getCategory()) || Channel.HOST.id.equals(packet.getCategory()) || monitor)
                 || packet instanceof PlayerSoundPacket && Channel.NEAR.id.equals(packet.getCategory()), "packet type/category");
         for (var receiver : local) {
             check(routes.put(receiver.getScoreboardName(), packet.getCategory()) == null, "duplicate receiver");
@@ -110,8 +115,10 @@ public final class Probe {
                 player(level,"QaEnemy","red",12), player(level,"QaFar","blue",200),
                 player(level,"QaThird","green",100), player(level,"QaEdge","blue",48.6),
                 player(level,"QaOutside","red",30));
-        var field = MatchVoice.class.getDeclaredField("roster");
+        var field = MatchVoice.class.getDeclaredField("routing");
         field.setAccessible(true);
+        var constructor = field.getType().getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
         var original = field.get(null);
         try {
             var members = new HashMap<ServerPlayer,VoiceRoster.Member>();
@@ -125,7 +132,8 @@ public final class Probe {
                 members.put(p, new VoiceRoster.Member(p.getUUID(), SvoTeamResolver.resolve(p).getTeamId(),
                         squad, level.dimension(), p.getX(), p.getY(), p.getZ(), 723L));
             }
-            field.set(null, new VoiceRoster<>(members));
+            var roster = new VoiceRoster<>(members);
+            field.set(null, constructor.newInstance(roster, MonitorRouting.empty()));
             source = group.getFirst();
             var state = new PlayerState(source.getUUID(), source.getScoreboardName(), false, false);
             var transmit = Server.class.getDeclaredMethod("processMicPacket", ServerPlayer.class, PlayerState.class, MicPacket.class);
@@ -154,12 +162,55 @@ public final class Probe {
             }
             System.out.println("SVO PROBE PASS SVC wire, stop, stale session");
             verifyHost(svc, state, transmit);
+            // Actual SVC broadcast path: a foreign OP may select multiple channels, and a native
+            // recipient who is also monitoring must receive the ordinary packet exactly once.
+            var foreign = group.get(2);
+            var ally = group.get(3);
+            var operator = MatchVoice.class.getDeclaredMethod("operator", ServerPlayer.class);
+            operator.setAccessible(true);
+            var ops = level.getServer().getPlayerList().getOps();
+            check(!(Boolean) operator.invoke(null, foreign), "non-OP received access");
+            ops.add(new ServerOpListEntry(foreign.getGameProfile(), 1, false));
+            try { check((Boolean) operator.invoke(null, foreign), "actual OP list entry rejected"); }
+            finally { ops.remove(foreign.getGameProfile()); }
+            check(!(Boolean) operator.invoke(null, foreign), "deop did not revoke eligibility");
+            var match = UUID.randomUUID();
+            var monitor = MonitorRouting.<ServerPlayer>empty().refresh(match, roster, Set.of(foreign, ally), Map.of());
+            for (var op : List.of(foreign, ally)) {
+                var catalog = monitor.catalog(op);
+                monitor = monitor.select(op, catalog.grant(), catalog.groups().stream().map(MonitorRouting.Group::token).collect(java.util.stream.Collectors.toSet()));
+            }
+            field.set(null, constructor.newInstance(roster, monitor));
+            verifyMonitorMute(state);
+            for (var channel : List.of(Channel.TEAM, Channel.SQUAD)) {
+                routes.clear();
+                transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(channel, 723L)));
+                check(routes.get("QaFar").equals(channel.id) && MonitorRouting.marked(routes.get("QaEnemy")), "monitor duplicate or missing " + routes);
+                check(!routes.containsKey("QaThird") && routes.size() == (channel == Channel.TEAM ? 4 : 2), "unsubscribed monitor " + routes);
+                var target = monitor.radio(roster, source, channel, 723L).monitoring().getFirst();
+                var audio = new GroupSoundPacket(target.stream(), source.getUUID(), new byte[1275], 98, target.category());
+                var buffer = new FriendlyByteBuf(Unpooled.buffer());
+                try {
+                    audio.toBytes(buffer);
+                    var decoded = new GroupSoundPacket().fromBytes(buffer);
+                    check(!buffer.isReadable() && decoded.getChannelId().equals(target.stream()) && decoded.getSender().equals(source.getUUID())
+                            && decoded.getCategory().equals(target.category()) && decoded.getData().length == 1275, "monitor SVC wire");
+                } finally { buffer.release(); }
+            }
+            routes.clear();
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], null));
+            check(routes.equals(Map.of("QaNear","svo_near","QaEnemy","svo_near","QaOutside","svo_near")), "monitor changed proximity");
+            field.set(null, constructor.newInstance(roster, monitor.revoke(foreign)));
+            routes.clear();
+            transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(Channel.SQUAD, 723L)));
+            check(routes.equals(Map.of("QaFar", "svo_squad")), "monitor revocation " + routes);
+            System.out.println("SVO PROBE PASS monitor multi-channel, native deduplication, wire and revoked subscription");
             // Move our only squadmate to the enemy side. Local and team receivers still exist.
             var far = group.get(3);
             var old = members.get(far);
             members.put(far, new VoiceRoster.Member(old.id(), "red", old.squad(), old.world(),
                     old.x(), old.y(), old.z(), 725L));
-            field.set(null, new VoiceRoster<>(members));
+            field.set(null, constructor.newInstance(new VoiceRoster<>(members), MonitorRouting.empty()));
             routes.clear();
             transmit.invoke(svc, source, state, roundTrip(new byte[0], new RadioFrame(Channel.SQUAD, 723L)));
             check(routes.isEmpty(), "empty squad leaked " + routes);
@@ -172,6 +223,31 @@ public final class Probe {
             source = null;
             field.set(null, original);
             for (var p : group) level.removePlayerImmediately(p, Entity.RemovalReason.DISCARDED);
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void verifyMonitorMute(PlayerState state) throws Exception {
+        var type = Class.forName("ru.lavafrai.svocraft.voice.ProxyMutes");
+        var latest = type.getDeclaredField("latest");
+        var behind = type.getDeclaredField("behindProxy");
+        latest.setAccessible(true);
+        behind.setAccessible(true);
+        var status = (Map<UUID,Object>) latest.get(null);
+        var values = Class.forName("ru.lavafrai.svocraft.voice.ProxyMutes$Status").asSubclass(Enum.class);
+        boolean old = behind.getBoolean(null);
+        Object previous = status.get(source.getUUID());
+        try {
+            behind.setBoolean(null, true);
+            var packet = roundTrip(new byte[0], new RadioFrame(Channel.TEAM, 723L));
+            status.put(source.getUUID(), Enum.valueOf(values, "MUTED"));
+            check(PluginManager.instance().onMicPacket(source, state, packet), "SVC did not cancel muted sender before monitor route");
+            status.put(source.getUUID(), Enum.valueOf(values, "NORMAL"));
+            check(!PluginManager.instance().onMicPacket(source, state, packet), "SVC cancelled permitted sender");
+            System.out.println("SVO PROBE PASS muted sender stopped before monitor routing");
+        } finally {
+            behind.setBoolean(null, old);
+            if (previous == null) status.remove(source.getUUID()); else status.put(source.getUUID(), previous);
         }
     }
 

@@ -111,6 +111,8 @@ public final class VoiceRosterTest {
         System.out.println("PASS VoiceRoster, 10,000 x 40 players, near/team/squad, stale session, mutes and gain");
         selector();
         RadioEffectTest.run();
+        MonitorRoutingTest.run();
+        MonitorPreferencesTest.run();
     }
 
     private static VoiceRoster.Member online(int player, String side, Map<UUID, String> directory,

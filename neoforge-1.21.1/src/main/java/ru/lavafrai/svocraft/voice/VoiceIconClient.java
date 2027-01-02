@@ -6,6 +6,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import ru.lavafrai.svocraft.voice.client.RadioInput;
+import ru.lavafrai.svocraft.voice.client.MonitorClient;
 
 @EventBusSubscriber(modid = SvoVoice.ID, value = Dist.CLIENT)
 public final class VoiceIconClient {
@@ -21,6 +22,7 @@ public final class VoiceIconClient {
 
     private static void reset() {
         VoiceIcons.clear();
+        MonitorClient.clear();
         RadioInput.clear();
     }
 }

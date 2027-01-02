@@ -5,7 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": ["MicPacketMixin"],
   "client": ["ChannelGainMixin", "TeamVolumeDefaultMixin", "MuteIconMixin", "MicThreadMixin",
-    "TalkCacheMixin", "WheelMouseMixin", "ChatLayoutAccessor"],
+    "TalkCacheMixin", "WheelMouseMixin", "ChatLayoutAccessor", "MonitorReceiveMixin"],
   "server": ["ProximityMixin"],
   "injectors": { "defaultRequire": 1 }
 }

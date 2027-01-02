@@ -91,8 +91,7 @@ public record VoiceRoster<P>(Map<P, Member> members) {
     /** Access is derived from the server snapshot. Stale radio frames never become local speech. */
     public Set<P> radio(P speaker, Channel channel, long session) {
         Member from = members.get(speaker);
-        if (from == null || from.side == null || session == 0 || from.session != session
-                || !(channel == Channel.TEAM || channel == Channel.SQUAD && from.squad != null)) return Set.of();
+        if (!validRadio(from, channel, session)) return Set.of();
         Set<P> result = new LinkedHashSet<>();
         for (var entry : members.entrySet()) {
             Member to = entry.getValue();
@@ -101,5 +100,10 @@ public record VoiceRoster<P>(Map<P, Member> members) {
             if (channel == Channel.TEAM || from.squad.equals(to.squad)) result.add(entry.getKey());
         }
         return result;
+    }
+
+    static boolean validRadio(Member from, Channel channel, long session) {
+        return from != null && from.side != null && session != 0 && from.session == session
+                && (channel == Channel.TEAM || channel == Channel.SQUAD && from.squad != null);
     }
 }

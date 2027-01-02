@@ -1,12 +1,17 @@
 package ru.lavafrai.svocraft.voice.client;
 
 import de.maxhenkel.voicechat.VoicechatClient;
+import de.maxhenkel.voicechat.intercompatibility.ClientCompatibilityManager;
 import de.maxhenkel.voicechat.voice.client.ClientManager;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import ru.lavafrai.svocraft.voice.Channel;
 import ru.lavafrai.svocraft.voice.SvoVoice;
 import ru.lavafrai.svocraft.voice.VoiceIcons;
@@ -18,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+@EventBusSubscriber(modid = SvoVoice.ID, value = Dist.CLIENT)
 public final class VoiceHud {
     private static final ResourceLocation MIC = svc("microphone");
     private static final ResourceLocation MUTE = svc("microphone_off");
@@ -30,6 +36,7 @@ public final class VoiceHud {
     private static final int TEXT_GAP = 5;
     private static final int HOTBAR_HEIGHT = 54;
     private static final ConcurrentHashMap<UUID, Activity> heard = new ConcurrentHashMap<>();
+    private static volatile ClientCompatibilityManager.RenderHUDEvent renderer;
     private static volatile Activity sent;
     private static List<Line> lines = List.of();
     private static Component notice;
@@ -39,6 +46,20 @@ public final class VoiceHud {
     record Line(String name, Channel channel, long start) {}
 
     private VoiceHud() {}
+
+    public static void useRenderer(ClientCompatibilityManager.RenderHUDEvent render) {
+        renderer = render;
+    }
+
+    @SubscribeEvent
+    public static void registerLayer(RegisterGuiLayersEvent event) {
+        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(SvoVoice.ID, "voice_hud"), (gui, tick) -> {
+            var render = renderer;
+            if (render != null && !Minecraft.getInstance().options.hideGui) {
+                render.render(gui, tick.getRealtimeDeltaTicks());
+            }
+        });
+    }
 
     private static ResourceLocation svc(String id) { return ResourceLocation.fromNamespaceAndPath("voicechat", "icons/" + id); }
     private static ResourceLocation icon(String id) { return ResourceLocation.fromNamespaceAndPath(SvoVoice.ID, "icons/" + id); }
@@ -62,7 +83,8 @@ public final class VoiceHud {
 
     public static void heard(UUID id, String category) {
         Channel channel = Channel.incoming(category);
-        if (channel == null || !VoiceIcons.ready() || !VoiceIcons.visible(id) || VoiceIcons.muted(id)) return;
+        if (channel == null || !VoiceIcons.ready() || !VoiceIcons.visible(id) || VoiceIcons.muted(id)
+                || MonitorClient.view().nativeGain(channel, id) <= 0) return;
         long now = Util.getMillis();
         heard.compute(id, (key, old) -> new Activity(channel, now,
                 old != null && now - old.at < TALK_MS ? old.start : now));
@@ -89,7 +111,8 @@ public final class VoiceHud {
                 return;
             }
             if (id.equals(mc.player.getUUID()) || VoicechatClient.PLAYER_VOLUME_CONFIG.getVolume(id) <= 0
-                    || VoicechatClient.CATEGORY_VOLUME_CONFIG.getVolume(activity.channel.id) <= 0) return;
+                    || VoicechatClient.CATEGORY_VOLUME_CONFIG.getVolume(activity.channel.id) <= 0
+                    || MonitorClient.view().nativeGain(activity.channel, id) <= 0) return;
             var info = mc.getConnection().getPlayerInfo(id);
             String name = info == null ? VoicechatClient.USERNAME_CACHE.getUsername(id) : info.getProfile().getName();
             if (name != null && !name.isBlank()) next.add(new Line(name, activity.channel, activity.start));

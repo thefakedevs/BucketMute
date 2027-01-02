@@ -24,14 +24,18 @@ public final class RadioEffect {
     }
 
     public short[] playback(short[] samples, float gain, String category, long now) {
+        return playback(samples, gain, category, now, true);
+    }
+
+    public short[] playback(short[] samples, float gain, String category, long now, boolean openingNoise) {
         Channel channel = Channel.incoming(category);
         if (channel == null || !channel.isRadio() || !(gain > 0) || samples.length == 0) {
             reset();
             return samples;
         }
         // An explicit stop normally resets the decoder. Also handle a lost stop datagram.
-        if (active == null || channel != active.channel || now - lastFrame > LOST_STOP_NS) {
-            active = new Transmission(channel);
+        if (active == null || channel != active.channel || openingNoise != active.openingNoise || now - lastFrame > LOST_STOP_NS) {
+            active = new Transmission(channel, openingNoise);
         }
         lastFrame = now;
 
@@ -51,6 +55,7 @@ public final class RadioEffect {
         private static final double LIMIT = .198;
 
         private final Channel channel;
+        private final boolean openingNoise;
         // Roll off bass in two stages and emphasize consonants before compression.
         private final Filter rumble = new Filter(Kind.HIGH, 405, .76);
         private final Filter bass = new Filter(Kind.HIGH, 330, .707);
@@ -62,8 +67,9 @@ public final class RadioEffect {
         private double envelope;
         private int opening = -1;
 
-        Transmission(Channel channel) {
+        Transmission(Channel channel, boolean openingNoise) {
             this.channel = channel;
+            this.openingNoise = openingNoise;
         }
 
         double process(double input, SplittableRandom noise) {
@@ -75,7 +81,7 @@ public final class RadioEffect {
             voice = LIMIT * Math.tanh(voice * drive / LIMIT);
 
             // Key once, on the first syllable. No carrier on an empty push-to-talk.
-            if (opening < 0 && envelope > .0025) opening = 0;
+            if (openingNoise && opening < 0 && envelope > .0025) opening = 0;
             double carrier = .031 * Math.min(1, envelope * 28);
             if (opening >= 0 && opening < OPENING) {
                 double t = (double) opening++ / OPENING;

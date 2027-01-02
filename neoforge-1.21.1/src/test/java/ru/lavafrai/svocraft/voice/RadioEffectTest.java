@@ -77,6 +77,14 @@ final class RadioEffectTest {
         for (short x : new RadioEffect(4).playback(full, 1, SQUAD, 0)) {
             check(x != Short.MIN_VALUE && x != Short.MAX_VALUE, "hard clipping");
         }
+        short[] monitoring = new RadioEffect(77).playback(source, 1, TEAM, 0, false);
+        check(!Arrays.equals(monitoring, new RadioEffect(77).playback(source, 1, TEAM, 0)), "monitor replays the opening noise");
+        var monitorEffect = new RadioEffect(77);
+        for (int i = 0; i < source.length; i += 960) {
+            int end = Math.min(i + 960, source.length);
+            check(Arrays.equals(monitoring, i, end, monitorEffect.playback(Arrays.copyOfRange(source, i, end), 1, TEAM,
+                    i * 1_000_000_000L / 48_000, false), 0, end - i), "monitor frame discontinuity");
+        }
         System.out.println("PASS radio playback, clean bypass, independent streams, stops, bandwidth and peaks");
     }
 }

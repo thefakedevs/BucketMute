@@ -20,6 +20,7 @@ import ru.lavafrai.svocraft.voice.VoicePlugin;
 import ru.lavafrai.svogame.gameMod.bootstrap.SvoGameMod;
 
 import java.util.Collection;
+import java.util.Set;
 import java.util.UUID;
 
 @Mixin(value = Server.class, remap = false)
@@ -33,11 +34,18 @@ abstract class ProximityMixin {
         ci.cancel();
         if (!SvoGameMod.isRuntimeEnabled() || state.isDisabled() || state.isDisconnected()
                 || state.hasGroup() || packet.isWhispering()) return;
-        var recipients = MatchVoice.current().radio(sender, radio.channel(), radio.session());
-        if (recipients.isEmpty()) return;
+        var delivery = MatchVoice.radio(sender, radio.channel(), radio.session());
         var id = sender.getUUID();
-        var sound = new GroupSoundPacket(id, id, packet.getData(), packet.getSequenceNumber(), radio.channel().id);
-        ((Server) (Object) this).broadcast(recipients, sound, sender, state, null, SoundPacketEvent.SOURCE_PLUGIN);
+        var server = (Server) (Object) this;
+        if (!delivery.normal().isEmpty()) {
+            var sound = new GroupSoundPacket(id, id, packet.getData(), packet.getSequenceNumber(), radio.channel().id);
+            server.broadcast(delivery.normal(), sound, sender, state, null, SoundPacketEvent.SOURCE_PLUGIN);
+        }
+        for (var target : delivery.monitoring()) {
+            // Separate decoder/stream from ordinary voice, so loss concealment cannot feed a recording.
+            var sound = new GroupSoundPacket(target.stream(), id, packet.getData(), packet.getSequenceNumber(), target.category());
+            server.broadcast(Set.of(target.listener()), sound, sender, state, null, SoundPacketEvent.SOURCE_PLUGIN);
+        }
     }
 
     // At this point SVC has checked SPEAK, mute plugins and spectator rules. Re-enter its normal
